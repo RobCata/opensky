@@ -44,7 +44,35 @@ const osActions =
         minimizeWindow: () => ({ success: false }),
         maximizeWindow: () => ({ success: false }),
       };
+
+// Three-lane routing for fast Windows + Ollama execution
+const threeLane =
+  process.platform === "win32"
+    ? require("./three-lane-router")
+    : {
+        routeRequest: () => ({ lane: 3, reason: "not_windows" }),
+        executeLane1: () => ({ success: false }),
+        onVoiceStart: () => {},
+        getContext: async () => null,
+        invalidateAfterAction: () => {},
+        resolveTargetAction: (a) => a,
+        parseTargetAction: () => null,
+      };
+
+// UI targets for pre-capture
+const uiTargets =
+  process.platform === "win32"
+    ? require("./windows-ui-targets")
+    : {
+        startPreCapture: () => {},
+        getPreCapturedContext: () => null,
+        invalidateCache: () => {},
+        buildTextOnlyContext: async () => null,
+      };
+
 const modelTimeout = 120000;
+// Faster timeout for text-only Lane 2 requests
+const textOnlyTimeout = 30000;
 // Reading a picture is nearly all of the wait. A small computer without a
 // graphics card can need more than a minute for one.
 const slowPicture = 30000;
@@ -197,11 +225,15 @@ class LocalVision {
     // Opensky's own model speaks the same protocol as Studio.
     this.here = this.provider === "here";
     this.studio = this.here || this.provider === "studio";
+    // Check if using custom OpenAI-compatible endpoint (like Ollama at /v1)
+    this.customEndpoint = this.provider === "custom";
     this.rate = 16000;
     this.speech = new Speech(
       () => {
         this.interrupt();
         this.status("Listening…");
+        // Start pre-capturing UI context in parallel with voice recording
+        uiTargets.startPreCapture();
       },
       (audio, pending) => this.ask(null, audio, pending),
       this.prepare,
@@ -359,7 +391,8 @@ class LocalVision {
       }
       if (signal.aborted) return;
 
-      // Try fast OS-level actions first (Windows only, no screenshot needed)
+      // Three-lane routing for fast Windows execution
+      // Lane 1: Direct OS actions (~20ms, zero LLM)
       const osAction = osActions.parseOSAction(text, this.language);
       if (osAction) {
         const result = osActions.executeOSAction(osAction);
@@ -375,6 +408,23 @@ class LocalVision {
           return;
         }
         // Fall through to model-based execution if OS action failed
+      }
+
+      // Lane 2: Text-only with UI Automation targets (~300-500ms)
+      // Only try this for Ollama/custom providers, not for Opensky's own server or Studio
+      // which handle vision efficiently. Check synchronously to avoid interrupt race.
+      if (!this.here && !this.studio) {
+        const textOnlyResult = await this.tryTextOnlyLane(text, signal);
+        if (signal.aborted) return;
+        if (textOnlyResult?.handled) {
+          if (textOnlyResult.answer) {
+            this.answer(text, textOnlyResult.answer);
+          } else if (textOnlyResult.message) {
+            this.done(textOnlyResult.message);
+          }
+          return;
+        }
+        // If Lane 2 returned need_screenshot, fall through to Lane 3 (vision)
       }
 
       const target = pointTarget(text, this.language, 160)?.label;
@@ -622,6 +672,242 @@ class LocalVision {
     ].slice(-8);
     this.done(answer || "Done");
   }
+  // Lane 2: Text-only execution with UI Automation targets
+  // Returns: { handled: true, message/answer } or { handled: false, needScreenshot: true }
+  async tryTextOnlyLane(text, signal) {
+    // Skip text-only lane for Opensky's own server or Studio (they handle vision well)
+    if (this.here || this.studio) return { handled: false };
+    // Only use text-only lane for Ollama or custom OpenAI-compatible endpoints
+    if (this.provider !== "ollama" && this.provider !== "custom") {
+      return { handled: false };
+    }
+
+    // Get pre-captured context or capture fresh
+    const context = await threeLane.getContext(signal);
+    if (signal.aborted) return { handled: false };
+
+    // Route the request
+    const route = threeLane.routeRequest(text, context, this.language);
+
+    // Lane 1 is already handled above, Lane 3 needs vision
+    if (route.lane !== 2) {
+      return { handled: false, needScreenshot: route.lane === 3 };
+    }
+
+    // Execute Lane 2: text-only LLM request
+    this.status("Thinking…");
+
+    try {
+      const url =
+        this.provider === "custom"
+          ? this.customUrl + "/chat/completions"
+          : endpoint("ollama") + "/api/chat";
+
+      const isOpenAICompatible =
+        this.provider === "custom" || url.includes("/v1/");
+
+      const payload = isOpenAICompatible
+        ? this.buildTextOnlyPayloadOpenAI(text, context)
+        : this.buildTextOnlyPayloadOllama(text, context);
+
+      const requestSignal = AbortSignal.any([
+        signal,
+        AbortSignal.timeout(textOnlyTimeout),
+      ]);
+
+      const response = await this.request(url, {
+        method: "POST",
+        redirect: "error",
+        signal: requestSignal,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+
+      if (!response.ok) {
+        // Fall back to vision on error
+        return { handled: false, needScreenshot: true };
+      }
+
+      const data = await response.json();
+      const content = isOpenAICompatible
+        ? data?.choices?.[0]?.message?.content
+        : data?.message?.content;
+
+      if (!content) {
+        return { handled: false, needScreenshot: true };
+      }
+
+      // Parse the response
+      let reply;
+      try {
+        reply = JSON.parse(content);
+      } catch {
+        // If not valid JSON, treat as answer
+        return { handled: true, answer: content.trim() };
+      }
+
+      // Check if model requested a screenshot
+      if (reply.steps?.some((s) => s.action === "need_screenshot")) {
+        return { handled: false, needScreenshot: true };
+      }
+
+      // Handle answer
+      if (reply.answer && reply.answer.trim()) {
+        return { handled: true, answer: reply.answer.trim() };
+      }
+
+      // Handle target-based actions
+      if (Array.isArray(reply.steps) && reply.steps.length > 0) {
+        const step = reply.steps[0];
+        const resolved = threeLane.resolveTargetAction(step, context);
+
+        if (!resolved) {
+          return { handled: false, needScreenshot: true };
+        }
+
+        if (resolved.action === "need_screenshot") {
+          return { handled: false, needScreenshot: true };
+        }
+
+        // Execute the resolved action
+        const result = await this.executeResolvedAction(resolved, signal);
+        if (signal.aborted) return { handled: false };
+
+        // Invalidate cache after action
+        uiTargets.invalidateCache();
+
+        if (result.success) {
+          return {
+            handled: true,
+            message: result.message || `Done · ${resolved.targetName || text}`,
+          };
+        }
+
+        // Fall back to vision if action failed
+        return { handled: false, needScreenshot: true };
+      }
+
+      return { handled: false, needScreenshot: true };
+    } catch (error) {
+      // Fall back to vision on any error
+      if (signal.aborted) return { handled: false };
+      return { handled: false, needScreenshot: true };
+    }
+  }
+
+  // Build text-only payload for Ollama native API
+  buildTextOnlyPayloadOllama(text, context) {
+    const systemPrompt = this.getTextOnlySystemPrompt(context);
+    return {
+      model: this.model,
+      messages: [
+        { role: "system", content: systemPrompt },
+        { role: "user", content: text },
+      ],
+      stream: false,
+      format: {
+        type: "object",
+        properties: {
+          answer: { type: "string" },
+          steps: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                action: { type: "string" },
+                target: { type: "integer" },
+                text: { type: "string" },
+                dy: { type: "integer" },
+                effect: { type: "string" },
+              },
+            },
+          },
+        },
+      },
+      think: false,
+      options: {
+        temperature: 0,
+        num_predict: 256,
+        // Keep model warm in VRAM for 30 minutes
+        keep_alive: "30m",
+      },
+    };
+  }
+
+  // Build text-only payload for OpenAI-compatible endpoints (like Ollama at /v1)
+  buildTextOnlyPayloadOpenAI(text, context) {
+    const systemPrompt = this.getTextOnlySystemPrompt(context);
+    return {
+      model: this.model,
+      messages: [
+        { role: "system", content: systemPrompt },
+        { role: "user", content: text },
+      ],
+      stream: false,
+      temperature: 0,
+      max_tokens: 256,
+      response_format: { type: "json_object" },
+      // Keep model warm in VRAM (Ollama-specific, ignored by other providers)
+      keep_alive: "30m",
+    };
+  }
+
+  // Generate system prompt for text-only mode
+  getTextOnlySystemPrompt(context) {
+    if (!context?.hasTargets) {
+      return `You are Opensky, a desktop voice assistant. The user wants to interact with their screen but no UI targets are available. Reply with {"steps":[{"action":"need_screenshot","effect":"none"}]} to request a screenshot.`;
+    }
+
+    const targetList = context.targetText;
+    return `You are Opensky, a desktop voice assistant. You can interact with the user's screen through UI controls.
+
+Current window: "${context.activeWindow.title}" (${context.activeWindow.process})
+Open windows: ${context.openWindows.join(", ")}
+
+Interactive targets in current window (use target ID for precise clicking):
+${targetList}
+
+Available actions:
+- {"steps":[{"action":"click_target","target":N,"effect":"none"}]} - Click target N
+- {"steps":[{"action":"double_click_target","target":N,"effect":"none"}]} - Double-click target N
+- {"steps":[{"action":"type_target","target":N,"text":"...","effect":"none"}]} - Type into target N
+- {"steps":[{"action":"scroll","dy":300,"effect":"none"}]} - Scroll (positive=down)
+- {"steps":[{"action":"press","text":"enter","effect":"none"}]} - Press a key
+- {"steps":[{"action":"need_screenshot","effect":"none"}]} - Request screenshot if targets insufficient
+- {"answer":"..."} - Answer a question
+
+Prefer click_target with a target ID over coordinate-based clicking.
+Reply with JSON only.`;
+  }
+
+  // Execute a resolved target action (after coordinates are known)
+  async executeResolvedAction(resolved, signal) {
+    if (!resolved || signal.aborted) return { success: false };
+
+    // Handle OS actions
+    if (resolved.action?.startsWith("os_")) {
+      return this.executeOSStep(resolved);
+    }
+
+    // Handle standard desktop actions
+    try {
+      const steps = validate([
+        {
+          action: resolved.action,
+          x: resolved.x,
+          y: resolved.y,
+          text: resolved.text,
+          dy: resolved.dy,
+          effect: "none",
+        },
+      ]);
+      const result = await this.act(steps, true);
+      return { success: true, message: result };
+    } catch (error) {
+      return { success: false, error: error.message };
+    }
+  }
+
   // Execute OS-level step (volume, media, window management)
   executeOSStep(step) {
     const action = step.action.replace(/^os_/, "");

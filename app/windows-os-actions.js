@@ -454,7 +454,8 @@ function parseOSAction(text, language = "auto") {
 
   // Reject suspicious targets: paths, URLs, executables, arguments, chained commands, etc.
   const isSuspiciousTarget = (target) =>
-    !target || /[/\\:!]|\.exe$|^__|and (?:type|press|click|scroll|then)/i.test(target);
+    !target ||
+    /[/\\:!]|\.exe$|^__|and (?:type|press|click|scroll|then)/i.test(target);
 
   const validateResult = (result) => {
     if (!result) return null;

@@ -10,11 +10,13 @@ These changes significantly improve the experience when using Opensky with:
 - Italian voice commands
 - Windows desktop control
 
-## Key Improvements
+## Three-Lane Architecture
 
-### 1. Fast OS-Level Actions (No Screenshot Required)
+Opensky uses a three-lane execution architecture to minimize latency:
 
-Many common voice commands now execute directly at the OS level without requiring a screenshot or AI reasoning:
+### Lane 1: Direct OS Actions (~20ms, Zero LLM)
+
+Many common voice commands execute directly at the OS level without requiring any AI processing:
 
 **Window Management:**
 
@@ -36,21 +38,82 @@ Many common voice commands now execute directly at the OS level without requirin
 - `precedente` / `previous` - Previous track
 - `ferma la musica` / `stop music` - Stop playback
 
-These commands execute in ~10-50ms instead of 1-2+ seconds with screenshot-based AI reasoning.
+### Lane 2: Text-Only LLM with UI Automation (~300-500ms)
 
-### 2. Improved Italian Voice Recognition
+For UI interactions, Opensky extracts interactive elements using Windows UI Automation and sends a **text-only** request to the LLM (no screenshot):
 
-- Added Italian vocabulary hints for Whisper to improve transcription accuracy
-- Added German, French, and Spanish vocabulary as well
-- Commands like "chiudi Chrome", "alza il volume", "passa a Spotify" now transcribe reliably
+**How it works:**
 
-### 3. Ollama Thinking Mode Disabled
+1. UI Automation extracts buttons, tabs, links, checkboxes, etc. from the active window
+2. Each element gets a numeric ID: `[1]`, `[2]`, `[3]`, etc.
+3. The LLM receives a compact text list with element info and coordinates
+4. The LLM picks a target ID, and Opensky clicks at the exact center
 
-The `think: false` parameter is passed to Ollama to disable verbose reasoning mode on models like `gemma4:12b`. This prevents the model from spending tokens on internal reasoning, significantly reducing latency.
+**Example prompt to LLM:**
 
-### 4. JSON Schema Format for Tool Calls
+```
+Interactive targets in current window:
+[1] button "Save" (234, 456)
+[2] button "Cancel" (334, 456)
+[3] tab "General" (100, 50)
+[4] checkbox "Enable notifications" [ON] (100, 100)
+```
 
-Instead of using native OpenAI-style tool calls (which Ollama may not support well), Opensky uses a JSON schema `format` parameter that constrains the model to output valid structured responses.
+**Benefits:**
+
+- No screenshot encoding overhead (~50-100ms saved)
+- No vision model inference (~500ms-2s saved)
+- Pixel-accurate clicking (no coordinate guessing)
+- Works with `think: false` / `reasoning_effort: "none"` for maximum speed
+
+### Lane 3: Vision Fallback (Compressed Screenshot)
+
+Falls back to vision when:
+
+- UI Automation yields too few elements (games, canvas apps, Electron without accessibility)
+- The model explicitly requests `need_screenshot`
+- The user asks a visual question ("cosa c'è sullo schermo?")
+
+**Optimizations:**
+
+- Resized/JPEG-compressed screenshots for faster encoding
+- Compact target context overlaid when available
+
+## Parallel Pre-Capture
+
+Opensky pre-captures UI context **while the user is speaking**:
+
+1. When voice recording starts, UI Automation begins extracting targets in parallel
+2. By the time Whisper finishes transcribing, the target map is ready (~0ms overhead)
+3. The warm target cache is used for the LLM request
+
+## Ollama Optimizations
+
+### Keep Model Warm in VRAM
+
+Opensky sends `keep_alive: "30m"` with requests to keep the model loaded in VRAM:
+
+- Eliminates cold-start latency (~5-10s for large models)
+- Works with both native Ollama API and OpenAI-compatible endpoint (`/v1`)
+
+### Disable Thinking Mode
+
+For models that support it (like `gemma4:12b`), Opensky sends:
+
+- `think: false` for native Ollama API
+- Minimal `reasoning_effort` for OpenAI-compatible endpoints
+
+This prevents the model from spending tokens on internal reasoning, significantly reducing latency.
+
+## Performance Expectations
+
+| Command Type | Expected Latency |
+| --- | --- |
+| OS-level actions (close, switch, volume, media) | 10-50ms |
+| Text-only UI actions (Lane 2) | 300-500ms |
+| Local scroll shortcuts | 100-300ms |
+| Vision-based pointing (2B model) | 1-2s |
+| Vision-based pointing (12B model) | 2-5s |
 
 ## Usage
 
@@ -65,7 +128,7 @@ The following apps can be managed by name:
 
 ### Language Support
 
-Commands work in both English and Italian. Set your language in **Settings → Voice → Language** or leave it on "Automatic".
+Commands work in English, Italian, German, French, and Spanish. Set your language in **Settings → Voice → Language** or leave it on "Automatic".
 
 ### Recommended Ollama Models
 
@@ -85,41 +148,71 @@ Connect to Ollama:
 4. Enter: `http://localhost:11434/v1`
 5. Select your model and press **Continue**
 
-## Performance Expectations
-
-| Command Type                                    | Expected Latency |
-| ----------------------------------------------- | ---------------- |
-| OS-level actions (close, switch, volume, media) | 10-50ms          |
-| Local scroll shortcuts                          | 100-300ms        |
-| Vision-based pointing (2B model)                | 1-2s             |
-| Vision-based pointing (12B model)               | 2-5s             |
-
 ## Technical Details
 
-### New Files
+### New Files (Phase 2)
 
-- `app/windows-os-actions.js` - Windows FFI bindings for fast OS control
-- `test/windows-os-actions.test.js` - Unit tests for OS action parsing
+- `app/windows-ui-targets.js` - UI Automation target extraction with numbered IDs
+- `app/three-lane-router.js` - Three-lane execution routing logic
+- `test/windows-ui-targets.test.js` - Unit tests for target extraction
+- `test/three-lane-router.test.js` - Unit tests for routing logic
 
 ### Modified Files
 
-- `app/local-vision.js` - Integration of OS actions in the voice pipeline
-- `app/commands.js` - Local command parsing for OS actions
-- `app/local-services.js` - Added Italian vocabulary for Whisper
+- `app/local-vision.js` - Integration of three-lane architecture
+- `app/chat-completions.js` - OS actions integration (from Phase 1)
+- `app/commands.js` - Local command parsing for OS actions (from Phase 1)
+- `app/local-services.js` - Vocabulary hints for Whisper (from Phase 1)
+- `app/windows-os-actions.js` - Windows FFI bindings (from Phase 1)
 
-### How OS Actions Work
+### How the Three-Lane Architecture Works
 
-1. Voice input is transcribed by Whisper
-2. Transcript is matched against OS action patterns (before screenshot)
-3. If matched, the action executes directly via Windows APIs (koffi FFI)
-4. If not matched, falls back to screenshot-based AI reasoning
+1. **Voice input** is transcribed by local Whisper
+2. **Lane 1 check:** Transcript is matched against OS action patterns
+   - If matched, executes directly via Windows APIs (~20ms)
+3. **Lane 2 check:** If good UI targets available and not a visual question:
+   - Sends text-only prompt with numbered targets to LLM
+   - LLM returns target ID, Opensky clicks at exact center
+   - If LLM returns `need_screenshot`, falls through to Lane 3
+4. **Lane 3 fallback:** Takes screenshot, encodes, sends to vision model
 
-This avoids the overhead of:
+### Pre-Capture Timing
 
-- Taking a screenshot (~50-100ms)
-- Encoding the image for the model (~50-100ms)
-- Model inference for simple commands (500ms-5s)
-- Parsing and validating the response (~10-50ms)
+```
+User starts speaking  ──┬── Audio capture begins
+                        │
+                        ├── UI Automation extraction starts (parallel)
+                        │
+User stops speaking   ──┼── Whisper transcription begins
+                        │
+                        ├── UI targets ready (cached)
+                        │
+Transcription done    ──┴── Lane routing with pre-captured context
+```
+
+## Testing on Windows
+
+### Run Unit Tests
+
+```sh
+npm test -- test/windows-os-actions.test.js
+npm test -- test/windows-ui-targets.test.js
+npm test -- test/three-lane-router.test.js
+```
+
+### Manual Testing
+
+1. **Lane 1 (OS actions):** Say "alza il volume" - should respond in ~20ms
+2. **Lane 2 (text-only):** Open Settings, say "clicca su [button name]"
+3. **Lane 3 (vision):** Say "cosa c'è sullo schermo?" - should take screenshot
+
+### Check Pre-Capture
+
+The UI targets should be ready by the time you finish speaking:
+
+1. Enable verbose logging (if available)
+2. Watch for "Pre-capture complete" messages
+3. Lane 2 requests should show "Using cached targets"
 
 ## Building on Windows
 
@@ -139,10 +232,9 @@ npm run dist
 
 ## Contributing
 
-When adding new OS-level commands:
+When adding new features:
 
-1. Add the pattern to `parseOSAction()` in `app/windows-os-actions.js`
-2. Add the execution logic to `executeOSAction()`
-3. Add patterns to `local()` in `app/commands.js` for `os_*` actions
-4. Add tests in `test/windows-os-actions.test.js`
-5. Update this documentation
+1. Respect the three-lane architecture - new fast paths should be Lane 1 or 2
+2. Add tests in the appropriate test file
+3. Update this documentation
+4. Run `npm run check` before submitting
