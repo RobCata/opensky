@@ -57,6 +57,17 @@ class CustomGateway extends WhisperGateway {
     super(key, options, request);
     const root = normalizeBaseUrl(options.baseUrl);
     this.endpoint = root + chatCompletionsPath(root);
+    // Detect if endpoint is Ollama (common patterns: localhost:11434, 127.0.0.1:11434)
+    this.isOllama = /(?:localhost|127\.0\.0\.1):11434/i.test(this.endpoint);
+  }
+
+  options() {
+    // Disable thinking mode for Ollama - it slows down responses significantly
+    // and can cause HTTP 500 errors with tool calls
+    if (this.isOllama) {
+      return { ...super.options?.(), think: false };
+    }
+    return super.options?.();
   }
 }
 

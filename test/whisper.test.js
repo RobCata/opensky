@@ -560,7 +560,8 @@ test("Automatic starts with the likely language and listens again only if it was
   const spanish = await hear({ es: 0.97, en: 0.002 }, texts);
   assert.equal(spanish.text, "Abre Chrome");
   assert.deepEqual(spanish.languages, ["en", "es"]);
-  assert.equal(spanish.passes[1].hint, null);
+  // Spanish now has its own vocabulary hints (Chrome, Spotify, Slack, etc.)
+  assert.match(spanish.passes[1].hint, /Chrome.*Spotify.*Slack/);
   // It keeps to that language from then on.
   assert.deepEqual((await hear({ es: 0.9 }, texts)).languages, ["es"]);
   // Japanese has its own words.

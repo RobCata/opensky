@@ -21,6 +21,84 @@ const {
 } = require("./commands");
 const { View, desktopTool } = require("./zoom");
 
+// Windows OS-level actions for fast, reliable execution without screenshots
+const osActions =
+  process.platform === "win32"
+    ? require("./windows-os-actions")
+    : {
+        parseOSAction: () => null,
+        executeOSAction: () => ({ success: false }),
+        volumeUp: () => ({ success: false }),
+        volumeDown: () => ({ success: false }),
+        volumeMute: () => ({ success: false }),
+        mediaPlayPause: () => ({ success: false }),
+        mediaNext: () => ({ success: false }),
+        mediaPrevious: () => ({ success: false }),
+        mediaStop: () => ({ success: false }),
+        closeWindow: () => ({ success: false }),
+        focusWindow: () => ({ success: false }),
+        minimizeWindow: () => ({ success: false }),
+        maximizeWindow: () => ({ success: false }),
+      };
+
+// Execute OS-level step (volume, media, window management)
+function executeOSStep(step) {
+  const action = step.action.replace(/^os_/, "");
+  switch (action) {
+    case "volume_up":
+      return { ...osActions.volumeUp(step.steps || 2), message: "Volume up" };
+    case "volume_down":
+      return {
+        ...osActions.volumeDown(step.steps || 2),
+        message: "Volume down",
+      };
+    case "volume_mute":
+      return { ...osActions.volumeMute(), message: "Muted" };
+    case "media_play_pause":
+      return { ...osActions.mediaPlayPause(), message: "Play/Pause" };
+    case "media_next":
+      return { ...osActions.mediaNext(), message: "Next track" };
+    case "media_previous":
+      return { ...osActions.mediaPrevious(), message: "Previous track" };
+    case "media_stop":
+      return { ...osActions.mediaStop(), message: "Stopped" };
+    case "close_window": {
+      const result = osActions.closeWindow(step.target);
+      return {
+        ...result,
+        message: result.closed ? `Closed ${result.closed}` : result.error,
+      };
+    }
+    case "focus_window": {
+      const result = osActions.focusWindow(step.target);
+      return {
+        ...result,
+        message: result.window ? `Switched to ${result.window}` : result.error,
+      };
+    }
+    case "minimize_window": {
+      const result = osActions.minimizeWindow(step.target);
+      return {
+        ...result,
+        message: result.minimized
+          ? `Minimized ${result.minimized}`
+          : result.error,
+      };
+    }
+    case "maximize_window": {
+      const result = osActions.maximizeWindow(step.target);
+      return {
+        ...result,
+        message: result.maximized
+          ? `Maximized ${result.maximized}`
+          : result.error,
+      };
+    }
+    default:
+      return { success: false, error: `Unknown OS action: ${action}` };
+  }
+}
+
 // This check only adds a hint to the displayed answer. Some gateways leave
 // a closing tool tag and an extra brace after the JSON. Never dispatch it.
 function desktopAsText(content) {
@@ -154,17 +232,46 @@ class ChatCompletions {
           return;
         }
         if (step) {
-          const result = await this.act(validate([step]), true);
-          if (turn.signal.aborted) return;
-          this.shortcuts.completed(step);
-          this.done(result || "Done · " + text);
-          return;
+          // Handle OS-level actions directly (no screenshot needed)
+          if (step.action?.startsWith("os_")) {
+            const osResult = executeOSStep(step);
+            if (osResult.success) {
+              this.done(osResult.message || "Done · " + text);
+              return;
+            }
+            // Fall through to model if OS action failed
+          } else {
+            const result = await this.act(validate([step]), true);
+            if (turn.signal.aborted) return;
+            this.shortcuts.completed(step);
+            this.done(result || "Done · " + text);
+            return;
+          }
         }
         if (this.point && (await this.point(text))) {
           if (!turn.signal.aborted) this.done("Marked");
           return;
         }
         if (turn.signal.aborted) return;
+
+        // Try fast OS-level actions before sending to model (no screenshot needed)
+        const osAction = osActions.parseOSAction(text, this.language);
+        if (osAction) {
+          const result = osActions.executeOSAction(osAction);
+          if (result.success) {
+            const msg =
+              result.window ||
+              result.closed ||
+              result.minimized ||
+              result.maximized
+                ? `Done · ${result.window || result.closed || result.minimized || result.maximized}`
+                : `Done · ${osAction.action.replace(/_/g, " ")}`;
+            this.done(msg);
+            return;
+          }
+          // Fall through to model-based execution if OS action failed
+        }
+
         audio = null;
       }
       // “I meant green” about unfinished work asks for that work, not an answer.
@@ -172,8 +279,20 @@ class ChatCompletions {
         !audio &&
         this.history.at(-1)?.content !== interrupted &&
         conversation(text, this.history, this.preferences);
+      // Add lightweight Windows context to help model understand available actions
+      let systemContent = instructions + "\n" + this.preferences;
+      if (process.platform === "win32") {
+        const windowContext = osActions.getLightweightContext?.() || "";
+        if (windowContext) {
+          systemContent +=
+            "\n\n" +
+            windowContext +
+            "\n\nAvailable quick actions (execute without screenshot): volume up/down/mute, play/pause/next/previous/stop, close/focus/minimize/maximize window.";
+        }
+      }
+
       const messages = dialogue || [
-        { role: "system", content: instructions + "\n" + this.preferences },
+        { role: "system", content: systemContent },
         ...this.history,
       ];
       const prompt = audio

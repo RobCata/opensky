@@ -230,6 +230,112 @@ function local(input, language, platform = process.platform) {
   if (text === "click") return { action: "click" };
   const record = /^record (\d+)(?: seconds?)?$/.exec(text);
   if (record) return { action: "record", seconds: +record[1] };
+
+  // Fast OS-level commands (Windows only) - these bypass the vision model
+  if (platform === "win32") {
+    // Strip trailing punctuation that Whisper often adds
+    const osText = text.replace(/[.!?。！？،؟]+$/u, "").trim();
+
+    // Volume controls
+    if (
+      /^(?:volume up|louder|turn up(?: the)? volume|alza(?: il| un po')? volume|volume (?:su|più alto))$/i.test(
+        osText,
+      )
+    )
+      return { action: "os_volume_up" };
+    if (
+      /^(?:volume down|quieter|turn down(?: the)? volume|abbassa(?: il| un po')? volume|volume (?:giù|più basso))$/i.test(
+        osText,
+      )
+    )
+      return { action: "os_volume_down" };
+    if (/^(?:mute|unmute|silenzia|muto|togli l'audio)$/i.test(osText))
+      return { action: "os_volume_mute" };
+
+    // Media controls
+    if (
+      /^(?:play|pause|play[/ ]pause|pausa|riproduci|metti in pausa|avvia)$/i.test(
+        osText,
+      )
+    )
+      return { action: "os_media_play_pause" };
+    if (
+      /^(?:next|skip|next track|next song|prossima|successiva|avanti|salta)(?: traccia| canzone)?$/i.test(
+        osText,
+      )
+    )
+      return { action: "os_media_next" };
+    if (
+      /^(?:previous|back|last|last track|last song|precedente|indietro|torna)(?: traccia| canzone)?$/i.test(
+        osText,
+      )
+    )
+      return { action: "os_media_previous" };
+    if (
+      /^(?:stop(?: the)? music|stop(?: the)? playback|ferma(?: la)? musica|stop(?: musica)?)$/i.test(
+        osText,
+      )
+    )
+      return { action: "os_media_stop" };
+
+    // Window commands - extract target name and clean it
+    const cleanTarget = (target) =>
+      target
+        .trim()
+        .replace(/^(?:la finestra di |the |l'app |l'applicazione )/i, "")
+        .replace(/(?: app| window| finestra)$/i, "")
+        .trim()
+        .toLowerCase();
+
+    // Close window - supports arbitrary app names
+    // Exclude targets with path separators, URLs, executables, arguments, chained commands, etc.
+    const closeMatch = osText.match(
+      /^(?:chiudi|close|puoi chiudere|puoi per favore chiudere|can you close|please close)(?: la finestra(?: di)?| the(?: window)?| l'app| l'applicazione)? (.+?)(?:,? (?:per favore|please))?$/i,
+    );
+    if (closeMatch) {
+      const target = cleanTarget(closeMatch[1]);
+      // Reject suspicious targets: paths, URLs, executables, arguments, chained commands, etc.
+      const suspicious =
+        /[/\\:!]|\.exe$|^__|and (?:type|press|click|scroll|then)/i;
+      if (target && target.length <= 50 && !suspicious.test(target)) {
+        return { action: "os_close_window", target };
+      }
+    }
+
+    // Focus/switch window - supports arbitrary app names
+    // Exclude targets with path separators, URLs, executables, arguments, chained commands, etc.
+    const switchMatch = osText.match(
+      /^(?:switch to|go to|passa a(?:ll(?:'app)?)?|vai (?:a|su)|focus(?: on)?|apri|mostra|show|open|bring up) (.+?)$/i,
+    );
+    if (switchMatch) {
+      const target = cleanTarget(switchMatch[1]);
+      // Reject suspicious targets: paths, URLs, executables, arguments, chained commands, etc.
+      const suspicious =
+        /[/\\:!]|\.exe$|^__|and (?:type|press|click|scroll|then)/i;
+      if (target && target.length <= 50 && !suspicious.test(target)) {
+        return { action: "os_focus_window", target };
+      }
+    }
+
+    // Minimize
+    const minimizeMatch = osText.match(/^(?:minimize|minimizza) (.+?)$/i);
+    if (minimizeMatch) {
+      const target = cleanTarget(minimizeMatch[1]);
+      if (target && target.length <= 50) {
+        return { action: "os_minimize_window", target };
+      }
+    }
+
+    // Maximize
+    const maximizeMatch = osText.match(/^(?:maximize|massimizza) (.+?)$/i);
+    if (maximizeMatch) {
+      const target = cleanTarget(maximizeMatch[1]);
+      if (target && target.length <= 50) {
+        return { action: "os_maximize_window", target };
+      }
+    }
+  }
+
   return quickCommand(input, language);
 }
 
