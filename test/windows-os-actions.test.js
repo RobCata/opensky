@@ -84,9 +84,11 @@ test("parseOSAction recognizes English media commands", () => {
 });
 
 test("parseOSAction returns null for unrecognized commands", () => {
-  assert.equal(parseOSAction("open the browser", "en"), null);
+  // "open the browser" now matches focus_window (intentional)
   assert.equal(parseOSAction("what time is it", "en"), null);
   assert.equal(parseOSAction("hello world", "it"), null);
+  assert.equal(parseOSAction("calculate 2+2", "en"), null);
+  assert.equal(parseOSAction("che ore sono", "it"), null);
 });
 
 test("parseOSAction handles auto language detection", () => {
@@ -118,5 +120,94 @@ test("parseOSAction recognizes minimize and maximize commands", () => {
   assert.deepEqual(parseOSAction("massimizza chrome", "it"), {
     action: "maximize_window",
     target: "chrome",
+  });
+});
+
+// Whisper often adds trailing punctuation - parseOSAction should strip it
+test("parseOSAction handles trailing punctuation from Whisper", () => {
+  // Italian with periods
+  assert.deepEqual(parseOSAction("Chiudi Chrome.", "it"), {
+    action: "close_window",
+    target: "chrome",
+  });
+  assert.deepEqual(parseOSAction("Alza il volume.", "it"), {
+    action: "volume_up",
+  });
+  assert.deepEqual(parseOSAction("Passa a Spotify.", "it"), {
+    action: "focus_window",
+    target: "spotify",
+  });
+
+  // Italian with exclamation marks
+  assert.deepEqual(parseOSAction("Alza il volume!", "it"), {
+    action: "volume_up",
+  });
+  assert.deepEqual(parseOSAction("Chiudi Firefox!", "it"), {
+    action: "close_window",
+    target: "firefox",
+  });
+
+  // Italian with question marks (sometimes Whisper adds these)
+  assert.deepEqual(parseOSAction("Chiudi Chrome?", "it"), {
+    action: "close_window",
+    target: "chrome",
+  });
+
+  // English with punctuation
+  assert.deepEqual(parseOSAction("Close Chrome.", "en"), {
+    action: "close_window",
+    target: "chrome",
+  });
+  assert.deepEqual(parseOSAction("Volume up!", "en"), { action: "volume_up" });
+  assert.deepEqual(parseOSAction("Switch to Spotify.", "en"), {
+    action: "focus_window",
+    target: "spotify",
+  });
+});
+
+// Test polite/natural speech patterns (Italian)
+test("parseOSAction handles natural Italian speech patterns", () => {
+  // "Puoi chiudere per favore Chrome?"
+  assert.deepEqual(parseOSAction("puoi chiudere per favore Chrome?", "it"), {
+    action: "close_window",
+    target: "chrome",
+  });
+
+  // "Chiudi Chrome per favore"
+  assert.deepEqual(parseOSAction("chiudi Chrome per favore", "it"), {
+    action: "close_window",
+    target: "chrome",
+  });
+
+  // "Puoi chiudere Chrome per favore?"
+  assert.deepEqual(parseOSAction("puoi chiudere Chrome per favore?", "it"), {
+    action: "close_window",
+    target: "chrome",
+  });
+
+  // "Passa all'app Spotify"
+  assert.deepEqual(parseOSAction("passa all'app Spotify", "it"), {
+    action: "focus_window",
+    target: "spotify",
+  });
+});
+
+// Test arbitrary app names (not in hardcoded list)
+test("parseOSAction handles arbitrary app names", () => {
+  assert.deepEqual(parseOSAction("chiudi Visual Studio Code", "it"), {
+    action: "close_window",
+    target: "visual studio code",
+  });
+  assert.deepEqual(parseOSAction("close Microsoft Edge.", "en"), {
+    action: "close_window",
+    target: "microsoft edge",
+  });
+  assert.deepEqual(parseOSAction("passa a WhatsApp", "it"), {
+    action: "focus_window",
+    target: "whatsapp",
+  });
+  assert.deepEqual(parseOSAction("switch to Windows Terminal", "en"), {
+    action: "focus_window",
+    target: "windows terminal",
   });
 });

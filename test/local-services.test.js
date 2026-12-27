@@ -222,7 +222,7 @@ test("transcribe keeps the original error when the caller cancelled", async () =
 test("the English hint has no commands in it and never affects another language", async () => {
   const { LocalCommands } = require("../app/commands");
   const hints = {};
-  for (const language of ["en", "en-GB", "auto", "es"])
+  for (const language of ["en", "en-GB", "auto", "es", "it", "de", "fr"])
     await transcribe(
       wav,
       async (_, { body }) => {
@@ -236,10 +236,13 @@ test("the English hint has no commands in it and never affects another language"
   // Without this word "Run workflow daily report" becomes one made-up name.
   assert.match(hints.en, /workflow/);
   assert.equal(hints.auto, null);
-  assert.equal(hints.es, null);
+  // Vocabulary hints are allowed for supported languages, but must not contain executable commands
   const commands = new LocalCommands();
-  for (const noun of [hints.en, ...hints.en.split(/[,.] ?/)].filter(Boolean))
-    assert.equal(commands.match(noun, "en"), undefined, noun);
+  for (const [lang, hint] of Object.entries(hints)) {
+    if (!hint) continue;
+    for (const noun of [hint, ...hint.split(/[,.] ?/)].filter(Boolean))
+      assert.equal(commands.match(noun.trim(), lang), undefined, `${lang}: ${noun}`);
+  }
   assert.equal(
     await transcribe(
       wav,

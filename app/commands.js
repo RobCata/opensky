@@ -233,78 +233,107 @@ function local(input, language, platform = process.platform) {
 
   // Fast OS-level commands (Windows only) - these bypass the vision model
   if (platform === "win32") {
+    // Strip trailing punctuation that Whisper often adds
+    const osText = text.replace(/[.!?。！？،؟]+$/u, "").trim();
+
     // Volume controls
     if (
-      /^(?:volume up|louder|turn up(?: the)? volume|alza il volume|volume su)$/i.test(
-        text,
+      /^(?:volume up|louder|turn up(?: the)? volume|alza(?: il| un po')? volume|volume (?:su|più alto))$/i.test(
+        osText,
       )
     )
       return { action: "os_volume_up" };
     if (
-      /^(?:volume down|quieter|turn down(?: the)? volume|abbassa il volume|volume giù)$/i.test(
-        text,
+      /^(?:volume down|quieter|turn down(?: the)? volume|abbassa(?: il| un po')? volume|volume (?:giù|più basso))$/i.test(
+        osText,
       )
     )
       return { action: "os_volume_down" };
-    if (/^(?:mute|unmute|silenzia|muto)$/i.test(text))
+    if (/^(?:mute|unmute|silenzia|muto|togli l'audio)$/i.test(osText))
       return { action: "os_volume_mute" };
 
     // Media controls
     if (
-      /^(?:play|pause|play pause|pausa|riproduci|metti in pausa)$/i.test(text)
+      /^(?:play|pause|play[/ ]pause|pausa|riproduci|metti in pausa|avvia)$/i.test(
+        osText,
+      )
     )
       return { action: "os_media_play_pause" };
     if (
-      /^(?:next|skip|next track|next song|prossima|successiva|avanti)(?: traccia| canzone)?$/i.test(
-        text,
+      /^(?:next|skip|next track|next song|prossima|successiva|avanti|salta)(?: traccia| canzone)?$/i.test(
+        osText,
       )
     )
       return { action: "os_media_next" };
     if (
-      /^(?:previous|back|last|last track|last song|precedente|indietro)(?: traccia| canzone)?$/i.test(
-        text,
+      /^(?:previous|back|last|last track|last song|precedente|indietro|torna)(?: traccia| canzone)?$/i.test(
+        osText,
       )
     )
       return { action: "os_media_previous" };
     if (
-      /^(?:stop music|stop the music|ferma la musica|stop musica)$/i.test(text)
+      /^(?:stop(?: the)? music|stop(?: the)? playback|ferma(?: la)? musica|stop(?: musica)?)$/i.test(
+        osText,
+      )
     )
       return { action: "os_media_stop" };
 
-    // Window close commands - pattern: "close <app>"
-    const closeMatch = text.match(
-      /^(?:close|chiudi)(?: la finestra(?: di)?| the window(?: of)?)? (chrome|firefox|edge|spotify|slack|discord|notepad|teams|outlook|word|excel|vscode|code)$/i,
-    );
-    if (closeMatch)
-      return { action: "os_close_window", target: closeMatch[1].toLowerCase() };
+    // Window commands - extract target name and clean it
+    const cleanTarget = (target) =>
+      target
+        .trim()
+        .replace(/^(?:la finestra di |the |l'app |l'applicazione )/i, "")
+        .replace(/(?: app| window| finestra)$/i, "")
+        .trim()
+        .toLowerCase();
 
-    // Window switch commands - pattern: "switch to <app>" or "go to <app>"
-    const switchMatch = text.match(
-      /^(?:switch to|go to|passa a|vai a|focus(?: on)?) (chrome|firefox|edge|spotify|slack|discord|notepad|teams|outlook|word|excel|vscode|code)$/i,
+    // Close window - supports arbitrary app names
+    // Exclude targets with path separators, URLs, executables, arguments, chained commands, etc.
+    const closeMatch = osText.match(
+      /^(?:chiudi|close|puoi chiudere|puoi per favore chiudere|can you close|please close)(?: la finestra(?: di)?| the(?: window)?| l'app| l'applicazione)? (.+?)(?:,? (?:per favore|please))?$/i,
     );
-    if (switchMatch)
-      return {
-        action: "os_focus_window",
-        target: switchMatch[1].toLowerCase(),
-      };
+    if (closeMatch) {
+      const target = cleanTarget(closeMatch[1]);
+      // Reject suspicious targets: paths, URLs, executables, arguments, chained commands, etc.
+      const suspicious =
+        /[/\\:!]|\.exe$|^__|and (?:type|press|click|scroll|then)/i;
+      if (target && target.length <= 50 && !suspicious.test(target)) {
+        return { action: "os_close_window", target };
+      }
+    }
 
-    // Minimize/maximize
-    const minimizeMatch = text.match(
-      /^(?:minimize|minimizza) (chrome|firefox|edge|spotify|slack|discord|notepad|teams|outlook|word|excel|vscode|code)$/i,
+    // Focus/switch window - supports arbitrary app names
+    // Exclude targets with path separators, URLs, executables, arguments, chained commands, etc.
+    const switchMatch = osText.match(
+      /^(?:switch to|go to|passa a(?:ll(?:'app)?)?|vai (?:a|su)|focus(?: on)?|apri|mostra|show|open|bring up) (.+?)$/i,
     );
-    if (minimizeMatch)
-      return {
-        action: "os_minimize_window",
-        target: minimizeMatch[1].toLowerCase(),
-      };
-    const maximizeMatch = text.match(
-      /^(?:maximize|massimizza) (chrome|firefox|edge|spotify|slack|discord|notepad|teams|outlook|word|excel|vscode|code)$/i,
-    );
-    if (maximizeMatch)
-      return {
-        action: "os_maximize_window",
-        target: maximizeMatch[1].toLowerCase(),
-      };
+    if (switchMatch) {
+      const target = cleanTarget(switchMatch[1]);
+      // Reject suspicious targets: paths, URLs, executables, arguments, chained commands, etc.
+      const suspicious =
+        /[/\\:!]|\.exe$|^__|and (?:type|press|click|scroll|then)/i;
+      if (target && target.length <= 50 && !suspicious.test(target)) {
+        return { action: "os_focus_window", target };
+      }
+    }
+
+    // Minimize
+    const minimizeMatch = osText.match(/^(?:minimize|minimizza) (.+?)$/i);
+    if (minimizeMatch) {
+      const target = cleanTarget(minimizeMatch[1]);
+      if (target && target.length <= 50) {
+        return { action: "os_minimize_window", target };
+      }
+    }
+
+    // Maximize
+    const maximizeMatch = osText.match(/^(?:maximize|massimizza) (.+?)$/i);
+    if (maximizeMatch) {
+      const target = cleanTarget(maximizeMatch[1]);
+      if (target && target.length <= 50) {
+        return { action: "os_maximize_window", target };
+      }
+    }
   }
 
   return quickCommand(input, language);

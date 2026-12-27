@@ -300,108 +300,186 @@ function getActiveWindowInfo() {
   };
 }
 
+// Strip trailing punctuation that Whisper often adds
+function normalizeForMatching(text) {
+  return text
+    .toLowerCase()
+    .trim()
+    .replace(/[.!?。！？،؟]+$/u, "") // Strip trailing punctuation
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+// Extract app/window name from match, cleaning up common patterns
+function cleanTarget(target) {
+  return (
+    target
+      .trim()
+      // Remove leading articles and phrases
+      .replace(
+        /^(?:la finestra (?:di )?|the |l'app |l'applicazione |per favore |please )/i,
+        "",
+      )
+      // Remove trailing suffixes
+      .replace(/(?: app| window| finestra|,? per favore|,? please)$/i, "")
+      .trim()
+      .toLowerCase()
+  );
+}
+
 // Parse OS action commands from text
 function parseOSAction(text, language = "auto") {
-  const t = text.toLowerCase().trim().replace(/\s+/g, " ");
+  const t = normalizeForMatching(text);
 
-  // Italian commands
+  // Italian commands - ordered from most specific to least specific
   const itPatterns = [
-    // Window management
+    // Volume (most specific first)
+    [/^alza (?:il |un po' (?:il )?)?volume$/i, () => ({ action: "volume_up" })],
     [
-      /^chiudi (chrome|firefox|edge|spotify|slack|discord|notepad|teams|outlook|word|excel|vscode|code)$/i,
-      (m) => ({ action: "close_window", target: m[1] }),
+      /^abbassa (?:il |un po' (?:il )?)?volume$/i,
+      () => ({ action: "volume_down" }),
     ],
-    [
-      /^chiudi la finestra(?: di)? (.+)$/i,
-      (m) => ({ action: "close_window", target: m[1] }),
-    ],
-    [/^passa a (.+)$/i, (m) => ({ action: "focus_window", target: m[1] })],
-    [/^vai a (.+)$/i, (m) => ({ action: "focus_window", target: m[1] })],
-    [/^apri (.+)$/i, (m) => ({ action: "focus_window", target: m[1] })],
-    [/^minimizza (.+)$/i, (m) => ({ action: "minimize_window", target: m[1] })],
-    [
-      /^massimizza (.+)$/i,
-      (m) => ({ action: "maximize_window", target: m[1] }),
-    ],
-
-    // Volume
-    [/^alza il volume$/i, () => ({ action: "volume_up" })],
-    [/^abbassa il volume$/i, () => ({ action: "volume_down" })],
-    [/^muto$/i, () => ({ action: "volume_mute" })],
-    [/^silenzia$/i, () => ({ action: "volume_mute" })],
-    [/^volume su$/i, () => ({ action: "volume_up" })],
-    [/^volume giù$/i, () => ({ action: "volume_down" })],
+    [/^(?:muto|silenzia|togli l'audio)$/i, () => ({ action: "volume_mute" })],
+    [/^volume (?:su|più alto)$/i, () => ({ action: "volume_up" })],
+    [/^volume (?:giù|più basso)$/i, () => ({ action: "volume_down" })],
 
     // Media
     [
-      /^(?:play|pausa|riproduci|metti in pausa)$/i,
+      /^(?:play|pausa|riproduci|metti in pausa|avvia|ferma)$/i,
       () => ({ action: "media_play_pause" }),
     ],
     [
-      /^(?:prossima|successiva|avanti)(?: traccia| canzone)?$/i,
+      /^(?:prossima|successiva|avanti|salta)(?: traccia| canzone)?$/i,
       () => ({ action: "media_next" }),
     ],
     [
-      /^(?:precedente|indietro)(?: traccia| canzone)?$/i,
+      /^(?:precedente|indietro|torna)(?: traccia| canzone)?$/i,
       () => ({ action: "media_previous" }),
     ],
-    [/^ferma(?: la musica)?$/i, () => ({ action: "media_stop" })],
+    [/^(?:ferma|stop)(?: la)? musica$/i, () => ({ action: "media_stop" })],
     [/^stop(?: musica)?$/i, () => ({ action: "media_stop" })],
+
+    // Window management - with arbitrary app names
+    [
+      /^chiudi (?:la finestra (?:di )?|l'app |l'applicazione )?(.+)$/i,
+      (m) => ({ action: "close_window", target: cleanTarget(m[1]) }),
+    ],
+    [
+      /^(?:puoi )?(?:per favore )?chiudere (?:la finestra (?:di )?|l'app |l'applicazione )?(.+?)(?:,? per favore)?$/i,
+      (m) => ({ action: "close_window", target: cleanTarget(m[1]) }),
+    ],
+    [
+      /^passa a(?:ll(?:'app |'applicazione )?| )?(.+)$/i,
+      (m) => ({ action: "focus_window", target: cleanTarget(m[1]) }),
+    ],
+    [
+      /^vai (?:a|su) (.+)$/i,
+      (m) => ({ action: "focus_window", target: cleanTarget(m[1]) }),
+    ],
+    [
+      /^(?:apri|mostra) (.+)$/i,
+      (m) => ({ action: "focus_window", target: cleanTarget(m[1]) }),
+    ],
+    [
+      /^minimizza (.+)$/i,
+      (m) => ({ action: "minimize_window", target: cleanTarget(m[1]) }),
+    ],
+    [
+      /^massimizza (.+)$/i,
+      (m) => ({ action: "maximize_window", target: cleanTarget(m[1]) }),
+    ],
   ];
 
   // English commands
   const enPatterns = [
-    // Window management
-    [
-      /^close (chrome|firefox|edge|spotify|slack|discord|notepad|teams|outlook|word|excel|vscode|code)$/i,
-      (m) => ({ action: "close_window", target: m[1] }),
-    ],
-    [
-      /^close(?: the)? (.+?)(?: window)?$/i,
-      (m) => ({ action: "close_window", target: m[1] }),
-    ],
-    [/^switch to (.+)$/i, (m) => ({ action: "focus_window", target: m[1] })],
-    [/^go to (.+)$/i, (m) => ({ action: "focus_window", target: m[1] })],
-    [
-      /^focus(?: on)? (.+)$/i,
-      (m) => ({ action: "focus_window", target: m[1] }),
-    ],
-    [/^minimize (.+)$/i, (m) => ({ action: "minimize_window", target: m[1] })],
-    [/^maximize (.+)$/i, (m) => ({ action: "maximize_window", target: m[1] })],
-
     // Volume
+    [
+      /^(?:turn up|increase)(?: the)? volume$/i,
+      () => ({ action: "volume_up" }),
+    ],
+    [
+      /^(?:turn down|decrease|lower)(?: the)? volume$/i,
+      () => ({ action: "volume_down" }),
+    ],
     [/^volume up$/i, () => ({ action: "volume_up" })],
     [/^volume down$/i, () => ({ action: "volume_down" })],
-    [/^turn up(?: the)? volume$/i, () => ({ action: "volume_up" })],
-    [/^turn down(?: the)? volume$/i, () => ({ action: "volume_down" })],
-    [/^mute$/i, () => ({ action: "volume_mute" })],
-    [/^unmute$/i, () => ({ action: "volume_mute" })],
+    [/^(?:mute|unmute)$/i, () => ({ action: "volume_mute" })],
     [/^louder$/i, () => ({ action: "volume_up" })],
     [/^quieter$/i, () => ({ action: "volume_down" })],
 
     // Media
     [/^(?:play|pause)$/i, () => ({ action: "media_play_pause" })],
-    [/^play pause$/i, () => ({ action: "media_play_pause" })],
+    [/^play[/ ]pause$/i, () => ({ action: "media_play_pause" })],
     [/^(?:next|skip)(?: track| song)?$/i, () => ({ action: "media_next" })],
     [
       /^(?:previous|back|last)(?: track| song)?$/i,
       () => ({ action: "media_previous" }),
     ],
     [/^stop(?: the)?(?: music| playback)?$/i, () => ({ action: "media_stop" })],
+
+    // Window management - with arbitrary app names
+    [
+      /^close(?: the)? (.+?)(?: window| app)?$/i,
+      (m) => ({ action: "close_window", target: cleanTarget(m[1]) }),
+    ],
+    [
+      /^(?:can you )?(?:please )?close(?: the)? (.+?)(?:,? please)?$/i,
+      (m) => ({ action: "close_window", target: cleanTarget(m[1]) }),
+    ],
+    [
+      /^switch to (.+)$/i,
+      (m) => ({ action: "focus_window", target: cleanTarget(m[1]) }),
+    ],
+    [
+      /^go to (.+)$/i,
+      (m) => ({ action: "focus_window", target: cleanTarget(m[1]) }),
+    ],
+    [
+      /^(?:focus|show)(?: on)? (.+)$/i,
+      (m) => ({ action: "focus_window", target: cleanTarget(m[1]) }),
+    ],
+    [
+      /^(?:open|bring up) (.+)$/i,
+      (m) => ({ action: "focus_window", target: cleanTarget(m[1]) }),
+    ],
+    [
+      /^minimize (.+)$/i,
+      (m) => ({ action: "minimize_window", target: cleanTarget(m[1]) }),
+    ],
+    [
+      /^maximize (.+)$/i,
+      (m) => ({ action: "maximize_window", target: cleanTarget(m[1]) }),
+    ],
   ];
+
+  // Reject suspicious targets: paths, URLs, executables, arguments, chained commands, etc.
+  const isSuspiciousTarget = (target) =>
+    !target || /[/\\:!]|\.exe$|^__|and (?:type|press|click|scroll|then)/i.test(target);
+
+  const validateResult = (result) => {
+    if (!result) return null;
+    if (result.target && isSuspiciousTarget(result.target)) return null;
+    return result;
+  };
 
   // Try Italian patterns first if language is Italian or auto
   if (language === "auto" || language === "it") {
     for (const [pattern, handler] of itPatterns) {
       const match = t.match(pattern);
-      if (match) return handler(match);
+      if (match) {
+        const result = validateResult(handler(match));
+        if (result) return result;
+      }
     }
   }
 
   // Try English patterns
   for (const [pattern, handler] of enPatterns) {
     const match = t.match(pattern);
-    if (match) return handler(match);
+    if (match) {
+      const result = validateResult(handler(match));
+      if (result) return result;
+    }
   }
 
   return null;

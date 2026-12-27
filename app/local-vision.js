@@ -32,6 +32,17 @@ const osActions =
     : {
         parseOSAction: () => null,
         executeOSAction: () => ({ success: false }),
+        volumeUp: () => ({ success: false }),
+        volumeDown: () => ({ success: false }),
+        volumeMute: () => ({ success: false }),
+        mediaPlayPause: () => ({ success: false }),
+        mediaNext: () => ({ success: false }),
+        mediaPrevious: () => ({ success: false }),
+        mediaStop: () => ({ success: false }),
+        closeWindow: () => ({ success: false }),
+        focusWindow: () => ({ success: false }),
+        minimizeWindow: () => ({ success: false }),
+        maximizeWindow: () => ({ success: false }),
       };
 const modelTimeout = 120000;
 // Reading a picture is nearly all of the wait. A small computer without a
