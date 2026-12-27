@@ -241,7 +241,11 @@ test("the English hint has no commands in it and never affects another language"
   for (const [lang, hint] of Object.entries(hints)) {
     if (!hint) continue;
     for (const noun of [hint, ...hint.split(/[,.] ?/)].filter(Boolean))
-      assert.equal(commands.match(noun.trim(), lang), undefined, `${lang}: ${noun}`);
+      assert.equal(
+        commands.match(noun.trim(), lang),
+        undefined,
+        `${lang}: ${noun}`,
+      );
   }
   assert.equal(
     await transcribe(
