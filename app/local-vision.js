@@ -24,6 +24,15 @@ const {
   transcribe,
   timeoutError,
 } = require("./local-services");
+
+// Windows OS-level actions for fast, reliable execution without screenshots
+const osActions =
+  process.platform === "win32"
+    ? require("./windows-os-actions")
+    : {
+        parseOSAction: () => null,
+        executeOSAction: () => ({ success: false }),
+      };
 const modelTimeout = 120000;
 // Reading a picture is nearly all of the wait. A small computer without a
 // graphics card can need more than a minute for one.
@@ -316,11 +325,21 @@ class LocalVision {
           return;
         }
         if (step) {
-          const result = await this.act(validate([step]), true);
-          if (signal.aborted) return;
-          this.shortcuts.completed(step);
-          this.done(result || "Done · " + text);
-          return;
+          // Handle OS-level actions directly (no screenshot needed)
+          if (step.action?.startsWith("os_")) {
+            const osResult = this.executeOSStep(step);
+            if (osResult.success) {
+              this.done(osResult.message || "Done · " + text);
+              return;
+            }
+            // Fall through to model if OS action failed
+          } else {
+            const result = await this.act(validate([step]), true);
+            if (signal.aborted) return;
+            this.shortcuts.completed(step);
+            this.done(result || "Done · " + text);
+            return;
+          }
         }
       }
       if (audio && this.point && (await this.point(text))) {
@@ -328,6 +347,25 @@ class LocalVision {
         return;
       }
       if (signal.aborted) return;
+
+      // Try fast OS-level actions first (Windows only, no screenshot needed)
+      const osAction = osActions.parseOSAction(text, this.language);
+      if (osAction) {
+        const result = osActions.executeOSAction(osAction);
+        if (result.success) {
+          const msg =
+            result.window ||
+            result.closed ||
+            result.minimized ||
+            result.maximized
+              ? `Done · ${result.window || result.closed || result.minimized || result.maximized}`
+              : `Done · ${osAction.action.replace(/_/g, " ")}`;
+          this.done(msg);
+          return;
+        }
+        // Fall through to model-based execution if OS action failed
+      }
+
       const target = pointTarget(text, this.language, 160)?.label;
       const { studio } = this;
       const dialogue =
@@ -572,6 +610,65 @@ class LocalVision {
       { role: "assistant", content: answer },
     ].slice(-8);
     this.done(answer || "Done");
+  }
+  // Execute OS-level step (volume, media, window management)
+  executeOSStep(step) {
+    const action = step.action.replace(/^os_/, "");
+    switch (action) {
+      case "volume_up":
+        return { ...osActions.volumeUp(step.steps || 2), message: "Volume up" };
+      case "volume_down":
+        return {
+          ...osActions.volumeDown(step.steps || 2),
+          message: "Volume down",
+        };
+      case "volume_mute":
+        return { ...osActions.volumeMute(), message: "Muted" };
+      case "media_play_pause":
+        return { ...osActions.mediaPlayPause(), message: "Play/Pause" };
+      case "media_next":
+        return { ...osActions.mediaNext(), message: "Next track" };
+      case "media_previous":
+        return { ...osActions.mediaPrevious(), message: "Previous track" };
+      case "media_stop":
+        return { ...osActions.mediaStop(), message: "Stopped" };
+      case "close_window": {
+        const result = osActions.closeWindow(step.target);
+        return {
+          ...result,
+          message: result.closed ? `Closed ${result.closed}` : result.error,
+        };
+      }
+      case "focus_window": {
+        const result = osActions.focusWindow(step.target);
+        return {
+          ...result,
+          message: result.window
+            ? `Switched to ${result.window}`
+            : result.error,
+        };
+      }
+      case "minimize_window": {
+        const result = osActions.minimizeWindow(step.target);
+        return {
+          ...result,
+          message: result.minimized
+            ? `Minimized ${result.minimized}`
+            : result.error,
+        };
+      }
+      case "maximize_window": {
+        const result = osActions.maximizeWindow(step.target);
+        return {
+          ...result,
+          message: result.maximized
+            ? `Maximized ${result.maximized}`
+            : result.error,
+        };
+      }
+      default:
+        return { success: false, error: `Unknown OS action: ${action}` };
+    }
   }
   interrupt() {
     this.round?.abort();

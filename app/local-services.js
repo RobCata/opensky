@@ -225,6 +225,10 @@ const vocabulary = {
   hi: "डेस्कटॉप, कैलकुलेटर, ब्राउज़र, ईमेल, सेटिंग्स, कैलेंडर।",
   ja: "デスクトップ、電卓、ブラウザ、メール、設定、カレンダー。",
   ko: "데스크톱, 계산기, 브라우저, 메일, 설정, 달력.",
+  it: "Chrome, Gmail, Google Docs, Excel, Slack, YouTube, Spotify, browser, finestra, cartella, desktop, documento, calendario, impostazioni, volume, musica, prossimo, precedente, chiudi, apri, passa.",
+  de: "Chrome, Gmail, Google Docs, Excel, Slack, YouTube, Spotify, Browser, Fenster, Ordner, Desktop, Dokument, Kalender, Einstellungen, Lautstärke.",
+  fr: "Chrome, Gmail, Google Docs, Excel, Slack, YouTube, Spotify, navigateur, fenêtre, dossier, bureau, document, calendrier, paramètres, volume.",
+  es: "Chrome, Gmail, Google Docs, Excel, Slack, YouTube, Spotify, navegador, ventana, carpeta, escritorio, documento, calendario, ajustes, volumen.",
 };
 // A request that hit its own deadline, not a turn the person cancelled.
 // The message reports the limit, so it can't drift from the timer.

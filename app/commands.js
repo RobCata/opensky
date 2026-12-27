@@ -230,6 +230,83 @@ function local(input, language, platform = process.platform) {
   if (text === "click") return { action: "click" };
   const record = /^record (\d+)(?: seconds?)?$/.exec(text);
   if (record) return { action: "record", seconds: +record[1] };
+
+  // Fast OS-level commands (Windows only) - these bypass the vision model
+  if (platform === "win32") {
+    // Volume controls
+    if (
+      /^(?:volume up|louder|turn up(?: the)? volume|alza il volume|volume su)$/i.test(
+        text,
+      )
+    )
+      return { action: "os_volume_up" };
+    if (
+      /^(?:volume down|quieter|turn down(?: the)? volume|abbassa il volume|volume giù)$/i.test(
+        text,
+      )
+    )
+      return { action: "os_volume_down" };
+    if (/^(?:mute|unmute|silenzia|muto)$/i.test(text))
+      return { action: "os_volume_mute" };
+
+    // Media controls
+    if (
+      /^(?:play|pause|play pause|pausa|riproduci|metti in pausa)$/i.test(text)
+    )
+      return { action: "os_media_play_pause" };
+    if (
+      /^(?:next|skip|next track|next song|prossima|successiva|avanti)(?: traccia| canzone)?$/i.test(
+        text,
+      )
+    )
+      return { action: "os_media_next" };
+    if (
+      /^(?:previous|back|last|last track|last song|precedente|indietro)(?: traccia| canzone)?$/i.test(
+        text,
+      )
+    )
+      return { action: "os_media_previous" };
+    if (
+      /^(?:stop music|stop the music|ferma la musica|stop musica)$/i.test(text)
+    )
+      return { action: "os_media_stop" };
+
+    // Window close commands - pattern: "close <app>"
+    const closeMatch = text.match(
+      /^(?:close|chiudi)(?: la finestra(?: di)?| the window(?: of)?)? (chrome|firefox|edge|spotify|slack|discord|notepad|teams|outlook|word|excel|vscode|code)$/i,
+    );
+    if (closeMatch)
+      return { action: "os_close_window", target: closeMatch[1].toLowerCase() };
+
+    // Window switch commands - pattern: "switch to <app>" or "go to <app>"
+    const switchMatch = text.match(
+      /^(?:switch to|go to|passa a|vai a|focus(?: on)?) (chrome|firefox|edge|spotify|slack|discord|notepad|teams|outlook|word|excel|vscode|code)$/i,
+    );
+    if (switchMatch)
+      return {
+        action: "os_focus_window",
+        target: switchMatch[1].toLowerCase(),
+      };
+
+    // Minimize/maximize
+    const minimizeMatch = text.match(
+      /^(?:minimize|minimizza) (chrome|firefox|edge|spotify|slack|discord|notepad|teams|outlook|word|excel|vscode|code)$/i,
+    );
+    if (minimizeMatch)
+      return {
+        action: "os_minimize_window",
+        target: minimizeMatch[1].toLowerCase(),
+      };
+    const maximizeMatch = text.match(
+      /^(?:maximize|massimizza) (chrome|firefox|edge|spotify|slack|discord|notepad|teams|outlook|word|excel|vscode|code)$/i,
+    );
+    if (maximizeMatch)
+      return {
+        action: "os_maximize_window",
+        target: maximizeMatch[1].toLowerCase(),
+      };
+  }
+
   return quickCommand(input, language);
 }
 
