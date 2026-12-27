@@ -211,3 +211,15 @@ test("parseOSAction handles arbitrary app names", () => {
     target: "windows terminal",
   });
 });
+
+test("Windows window listing registers a koffi EnumWindows callback", () => {
+  if (process.platform !== "win32") return;
+  const {
+    listWindows,
+    getLightweightContext,
+  } = require("../app/windows-os-actions");
+  assert.doesNotThrow(() => listWindows());
+  assert.equal(Array.isArray(listWindows()), true);
+  assert.doesNotThrow(() => getLightweightContext());
+  assert.equal(typeof getLightweightContext(), "string");
+});

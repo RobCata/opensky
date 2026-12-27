@@ -22,6 +22,7 @@ let enumWindows,
   setForegroundWindow;
 let isWindowVisible, getClassName, postMessage, sendMessage;
 let keybd_event, getAsyncKeyState;
+let enumWindowsProc;
 
 function initWindowsAPIs() {
   const koffi = getFfi();
@@ -29,6 +30,11 @@ function initWindowsAPIs() {
 
   user32 = koffi.load("user32.dll");
   kernel32 = koffi.load("kernel32.dll");
+  // koffi.register needs a named proto pointer. A raw "(...)" type string
+  // throws "Unexpected character '(' in type specifier".
+  enumWindowsProc = koffi.proto(
+    "int __stdcall SkyEnumWindowsProc(void *, intptr_t)",
+  );
 
   enumWindows = user32.func("int EnumWindows(void *, intptr_t)");
   getWindowText = user32.func("int GetWindowTextW(void *, void *, int)");
@@ -98,7 +104,7 @@ function listWindows() {
       pid,
     });
     return 1;
-  }, "int __stdcall(void *, intptr_t)");
+  }, koffi.pointer(enumWindowsProc));
 
   enumWindows(callback, 0);
   koffi.unregister(callback);
@@ -454,7 +460,8 @@ function parseOSAction(text, language = "auto") {
 
   // Reject suspicious targets: paths, URLs, executables, arguments, chained commands, etc.
   const isSuspiciousTarget = (target) =>
-    !target || /[/\\:!]|\.exe$|^__|and (?:type|press|click|scroll|then)/i.test(target);
+    !target ||
+    /[/\\:!]|\.exe$|^__|and (?:type|press|click|scroll|then)/i.test(target);
 
   const validateResult = (result) => {
     if (!result) return null;
